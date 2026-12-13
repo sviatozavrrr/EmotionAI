@@ -176,7 +176,7 @@ with st.sidebar:
 
     st.title("🧠 EmotionAI")
 
-    st.caption("Версія 0.2.0")
+    st.caption("Версія 0.3.0")
 
     st.divider()
 
@@ -337,8 +337,9 @@ if uploaded_file is None:
     clear_results()
 
     st.info(
-        "Завантажте фотографію, щоб "
-        "розпочати аналіз."
+        "Завантажте фотографію, щоб розпочати аналіз."
+        if source_type == "Завантажити фотографію"
+        else "Зробіть знімок з вебкамери, щоб розпочати аналіз."
     )
 
     col1, col2, col3 = st.columns(3)
@@ -530,7 +531,8 @@ if comparison_mode:
         render_comparison(
             image,
             st.session_state.comparison,
-            Path(uploaded_file.name).stem
+            Path(uploaded_file.name).stem,
+            show_details=show_details
         )
 
     st.stop()

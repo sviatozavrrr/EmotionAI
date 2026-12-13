@@ -11,11 +11,11 @@ from core.detector_comparison import (
 
 from core.image_processor import draw_face_boxes
 
-
 def render_comparison(
     image,
     comparison,
-    filename: str
+    filename: str,
+    show_details: bool = False
 ):
     """Відображення результатів порівняння."""
 
@@ -291,3 +291,65 @@ def render_comparison(
             mime="application/json",
             use_container_width=True
         )
+    # ==========================================
+    # ТЕХНІЧНА ІНФОРМАЦІЯ
+    # ==========================================
+
+    if show_details:
+
+        st.divider()
+
+        st.subheader("Технічна інформація")
+
+        st.markdown("#### Параметри зображення")
+
+        st.json({
+            "width": comparison["image_width"],
+            "height": comparison["image_height"],
+            "total_time": comparison["total_time"],
+            "detectors_count": len(results)
+        })
+
+        # Окремі технічні дані кожного детектора
+        for result in results:
+
+            detector_name = result["detector_name"]
+
+            with st.expander(
+                f"Технічні деталі — {detector_name}",
+                expanded=False
+            ):
+
+                if result["status"] == "error":
+
+                    st.error(result["error"])
+
+                else:
+
+                    st.write(
+                        "Кількість облич:",
+                        result["face_count"]
+                    )
+
+                    st.write(
+                        "Час аналізу:",
+                        f"{result['processing_time']:.4f} с"
+                    )
+
+                    for face in result["faces"]:
+
+                        st.markdown(
+                            f"**Обличчя №{face['id']}**"
+                        )
+
+                        st.json(face)
+
+                        st.divider()
+
+        # Повний результат усіх трьох детекторів
+        with st.expander(
+            "Повний результат порівняння (JSON)",
+            expanded=False
+        ):
+
+            st.json(comparison)
