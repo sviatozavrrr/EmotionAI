@@ -3,13 +3,15 @@ from io import BytesIO
 
 import cv2
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageDraw, ImageFont
+from functools import lru_cache
 
 from core.constants import (
     SUPPORTED_EXTENSIONS,
     MAX_FILE_SIZE_MB,
     MAX_IMAGE_PIXELS,
-    EMOTION_COLORS
+    EMOTION_COLORS,
+    EMOTION_LABELS
 )
 
 
@@ -100,17 +102,63 @@ def load_image(image_path: str | Path) -> np.ndarray:
     )
 
 
+@lru_cache(maxsize=32)
+def get_label_font(size: int):
+    """Завантаження шрифту з підтримкою кирилиці."""
+
+    font_paths = [
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "DejaVuSans.ttf"
+    ]
+
+    for font_path in font_paths:
+        try:
+            return ImageFont.truetype(
+                font_path,
+                size
+            )
+        except OSError:
+            continue
+
+    return ImageFont.load_default()
+
+
 def draw_face_boxes(
     image: np.ndarray,
-    faces: list[dict]
+    faces: list[dict],
+    selected_id: int | None = None
 ) -> np.ndarray:
-    """Малювання рамок навколо знайдених облич."""
+    """Рамки, українські підписи та виділення облич."""
 
-    result_image = image.copy()
+    result = image.copy()
 
-    height, width = result_image.shape[:2]
+    if not faces:
+        return result
 
-    for face in faces:
+    height, width = result.shape[:2]
+
+    # Адаптація до розміру фотографії
+    thickness = max(2, round(max(width, height) / 400))
+    font_size = max(12, round(max(width, height) / 65))
+    padding = max(3, font_size // 4)
+
+    font = get_label_font(font_size)
+
+    # Перетворення BGR -> RGB
+    pil_image = Image.fromarray(
+        cv2.cvtColor(result, cv2.COLOR_BGR2RGB)
+    )
+
+    draw = ImageDraw.Draw(pil_image)
+
+    # Вибране обличчя малюємо останнім
+    ordered_faces = sorted(
+        faces,
+        key=lambda face: face["id"] == selected_id
+    )
+
+    for face in ordered_faces:
 
         region = face["region"]
 
@@ -119,9 +167,9 @@ def draw_face_boxes(
         w = int(region["w"])
         h = int(region["h"])
 
-        # Обмеження координат межами зображення
         x1 = max(0, x)
         y1 = max(0, y)
+
         x2 = min(width - 1, x + w - 1)
         y2 = min(height - 1, y + h - 1)
 
@@ -130,55 +178,110 @@ def draw_face_boxes(
 
         emotion = face["dominant_emotion"]
 
+        emotion_ua = EMOTION_LABELS.get(
+            emotion,
+            emotion
+        )
+
         score = face["score"]
 
-        color = EMOTION_COLORS.get(
+        # BGR -> RGB
+        b, g, r = EMOTION_COLORS.get(
             emotion,
             (255, 255, 255)
         )
 
-        # Малювання прямокутника
-        cv2.rectangle(
-            result_image,
-            (x1, y1),
-            (x2, y2),
-            color,
-            2
+        color = (r, g, b)
+
+        is_selected = (
+            face["id"] == selected_id
+        )
+
+        # Додаткова жовта рамка
+        if is_selected:
+
+            offset = thickness + 3
+
+            draw.rectangle(
+                (
+                    max(0, x1 - offset),
+                    max(0, y1 - offset),
+                    min(width - 1, x2 + offset),
+                    min(height - 1, y2 + offset)
+                ),
+                outline=(250, 204, 21),
+                width=thickness + 1
+            )
+
+        # Основна кольорова рамка
+        draw.rectangle(
+            (x1, y1, x2, y2),
+            outline=color,
+            width=thickness
         )
 
         label = (
-            f"#{face['id']} "
-            f"{emotion}: {score:.1f}%"
+            f"№{face['id']} "
+            f"{emotion_ua}: {score:.1f}%"
         )
 
-        text_y = y1 - 10 if y1 > 25 else min(
-            height - 5, y1 + 22
-        )
-
-        # Темна обводка тексту
-        cv2.putText(
-            result_image,
+        # Визначаємо розмір підпису
+        left, top, right, bottom = draw.textbbox(
+            (0, 0),
             label,
-            (x1, text_y),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
-            (0, 0, 0),
-            3,
-            cv2.LINE_AA
+            font=font
         )
 
-        cv2.putText(
-            result_image,
+        text_width = right - left
+        text_height = bottom - top
+
+        box_width = text_width + 2 * padding
+        box_height = text_height + 2 * padding
+
+        # Не дозволяємо підпису вийти
+        # за межі фотографії
+        label_x = max(
+            0,
+            min(x1, width - box_width)
+        )
+
+        label_y = (
+            y1 - box_height - thickness
+        )
+
+        if label_y < 0:
+            label_y = min(
+                y1 + thickness,
+                max(0, height - box_height)
+            )
+
+        # Темний фон під текстом
+        draw.rectangle(
+            (
+                label_x,
+                label_y,
+                label_x + box_width,
+                label_y + box_height
+            ),
+            fill=(15, 23, 42)
+        )
+
+        # Білий контрастний текст
+        draw.text(
+            (
+                label_x + padding - left,
+                label_y + padding - top
+            ),
             label,
-            (x1, text_y),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
-            color,
-            1,
-            cv2.LINE_AA
+            font=font,
+            fill=(255, 255, 255)
         )
 
-    return result_image
+    # RGB -> BGR
+    return cv2.cvtColor(
+        np.array(pil_image),
+        cv2.COLOR_RGB2BGR
+    )
 
 
 def save_image(

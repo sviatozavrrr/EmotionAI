@@ -139,3 +139,46 @@ def test_draw_face_boxes():
 
     # Початкове зображення не змінене
     assert np.all(image == 0)
+
+
+def test_selected_face_highlight():
+
+    image = np.zeros(
+        (200, 200, 3),
+        dtype=np.uint8
+    )
+
+    faces = [
+        {
+            "id": 1,
+            "dominant_emotion": "happy",
+            "score": 90.0,
+
+            "region": {
+                "x": 40,
+                "y": 40,
+                "w": 100,
+                "h": 100
+            }
+        }
+    ]
+
+    normal = draw_face_boxes(
+        image,
+        faces
+    )
+
+    highlighted = draw_face_boxes(
+        image,
+        faces,
+        selected_id=1
+    )
+
+    assert normal.shape == highlighted.shape
+
+    assert not np.array_equal(
+        normal,
+        highlighted
+    )
+
+    assert np.all(image == 0)

@@ -19,6 +19,8 @@ from core.constants import (
 )
 
 from ui.charts import create_emotion_chart
+from core.detector_comparison import compare_detectors
+from ui.comparison_view import render_comparison
 
 
 # ==========================================
@@ -106,6 +108,9 @@ if "annotated_image" not in st.session_state:
 if "analysis_key" not in st.session_state:
     st.session_state.analysis_key = None
 
+if "comparison" not in st.session_state:
+    st.session_state.comparison = None
+
 
 def clear_results():
     """Очищення попередніх результатів."""
@@ -113,6 +118,7 @@ def clear_results():
     st.session_state.analysis = None
     st.session_state.annotated_image = None
     st.session_state.analysis_key = None
+    st.session_state.comparison = None
 
     st.session_state.pop(
         "selected_face",
@@ -176,6 +182,21 @@ with st.sidebar:
 
     st.header("Налаштування")
 
+    analysis_mode = st.radio(
+    "Режим роботи",
+    options=[
+        "Звичайний аналіз",
+        "Порівняння детекторів"
+    ],
+    index=0
+    )
+
+    comparison_mode = (
+        analysis_mode == "Порівняння детекторів"
+    )
+
+    st.divider()
+
     detector_name = st.selectbox(
         "Алгоритм виявлення облич",
         options=[
@@ -184,6 +205,7 @@ with st.sidebar:
             "RetinaFace"
         ],
         index=0,
+        disabled=comparison_mode,
         help=(
             "Алгоритм, який використовується "
             "для пошуку облич на фотографії."
@@ -206,6 +228,12 @@ with st.sidebar:
     show_boxes = st.checkbox(
         "Показувати рамки облич",
         value=True
+    )
+
+    highlight_selected = st.checkbox(
+    "Підсвічувати вибране обличчя",
+    value=True,
+    disabled=comparison_mode or not show_boxes
     )
 
     show_details = st.checkbox(
@@ -264,15 +292,45 @@ st.divider()
 
 st.subheader("1. Завантаження зображення")
 
-uploaded_file = st.file_uploader(
-    "Оберіть фотографію для аналізу",
-    type=["jpg", "jpeg", "png", "webp"],
-    accept_multiple_files=False,
-    help=(
-        f"Максимальний розмір файлу: "
-        f"{MAX_FILE_SIZE_MB} МБ."
-    )
+source_type = st.radio(
+    "Джерело зображення",
+    options=[
+        "Завантажити фотографію",
+        "Зробити знімок з вебкамери"
+    ],
+    horizontal=True
 )
+
+if source_type == "Завантажити фотографію":
+
+    uploaded_file = st.file_uploader(
+        "Оберіть фотографію для аналізу",
+        type=[
+            "jpg",
+            "jpeg",
+            "png",
+            "webp"
+        ],
+        accept_multiple_files=False,
+        key="photo_upload",
+        help=(
+            f"Максимальний розмір файлу: "
+            f"{MAX_FILE_SIZE_MB} МБ."
+        )
+    )
+
+else:
+
+    st.caption(
+        "Дозвольте браузеру доступ до камери "
+        "та зробіть фотографію."
+    )
+
+    uploaded_file = st.camera_input(
+        "Знімок з вебкамери",
+        key="camera_photo"
+    )
+
 
 if uploaded_file is None:
 
@@ -317,9 +375,11 @@ file_hash = hashlib.sha256(
 ).hexdigest()
 
 current_key = (
+    source_type,
     uploaded_file.name,
     file_hash,
-    detector
+    analysis_mode,
+    detector if not comparison_mode else "all"
 )
 
 # Не показуємо результати іншого фото
@@ -376,8 +436,10 @@ with info_col:
     )
 
     st.write(
-        "Детектор:",
-        detector_name
+    "Детектор:",
+    "Усі три детектори"
+    if comparison_mode
+    else detector_name
     )
 
     st.success(
@@ -388,6 +450,91 @@ with info_col:
 # ==========================================
 # 9. ЗАПУСК АНАЛІЗУ
 # ==========================================
+
+if comparison_mode:
+
+    st.info(
+        "Фотографію буде послідовно "
+        "проаналізовано алгоритмами "
+        "OpenCV, MTCNN та RetinaFace."
+    )
+
+    compare_button = st.button(
+        "Порівняти всі детектори",
+        type="primary",
+        use_container_width=True
+    )
+
+    if compare_button:
+
+        clear_results()
+
+        progress_bar = st.progress(0)
+
+        status_text = st.empty()
+
+        def update_progress(
+            completed,
+            total,
+            detector_name
+        ):
+
+            progress_bar.progress(
+                completed / total
+            )
+
+            status_text.info(
+                f"Детектор: {detector_name} | "
+                f"Виконано {completed} з {total}"
+            )
+
+        try:
+
+            with st.spinner(
+                "Виконується порівняння..."
+            ):
+
+                comparison = compare_detectors(
+                    image,
+                    progress_callback=update_progress
+                )
+
+                st.session_state.comparison = (
+                    comparison
+                )
+
+                st.session_state.analysis_key = (
+                    current_key
+                )
+
+            status_text.success(
+                "Порівняння завершено."
+            )
+
+        except Exception as error:
+
+            clear_results()
+
+            status_text.error(
+                "Не вдалося виконати порівняння."
+            )
+
+            st.exception(error)
+
+        finally:
+
+            progress_bar.empty()
+
+    if st.session_state.comparison is not None:
+
+        render_comparison(
+            image,
+            st.session_state.comparison,
+            Path(uploaded_file.name).stem
+        )
+
+    st.stop()
+
 
 analyze_button = st.button(
     "🔍 Розпочати аналіз",
@@ -498,6 +645,26 @@ if result["face_count"] == 0:
 # 11. ВИБІР ТА АНАЛІЗ ОБЛИЧЧЯ
 # ==========================================
 
+face_ids = [
+    face["id"]
+    for face in result["faces"]
+]
+
+selected_id = st.selectbox(
+    "Оберіть обличчя для детального аналізу",
+    options=face_ids,
+    format_func=lambda face_id: (
+        f"Обличчя №{face_id}"
+    ),
+    key="selected_face"
+)
+
+selected_face = next(
+    face
+    for face in result["faces"]
+    if face["id"] == selected_id
+)
+
 image_col, result_col = st.columns(
     [1.15, 1]
 )
@@ -508,11 +675,21 @@ with image_col:
         "#### Оброблене зображення"
     )
 
-    display_image = (
-        annotated
-        if show_boxes
-        else image
-    )
+    if show_boxes:
+
+        display_image = draw_face_boxes(
+            image,
+            result["faces"],
+            selected_id=(
+                selected_id
+                if highlight_selected
+                else None
+            )
+        )
+
+    else:
+
+        display_image = image
 
     st.image(
         display_image,
@@ -521,8 +698,10 @@ with image_col:
     )
 
     st.caption(
-        "Нумерація облич здійснюється "
-        "зліва направо."
+    "Обличчя пронумеровані зліва направо. "
+    "Жовта рамка позначає вибране обличчя."
+    if show_boxes and highlight_selected
+    else "Обличчя пронумеровані зліва направо."
     )
 
 
@@ -530,26 +709,6 @@ with result_col:
 
     st.markdown(
         "#### Деталі класифікації"
-    )
-
-    face_ids = [
-        face["id"]
-        for face in result["faces"]
-    ]
-
-    selected_id = st.selectbox(
-        "Оберіть обличчя",
-        options=face_ids,
-        format_func=lambda face_id: (
-            f"Обличчя №{face_id}"
-        ),
-        key="selected_face"
-    )
-
-    selected_face = next(
-        face
-        for face in result["faces"]
-        if face["id"] == selected_id
     )
 
     face_image = crop_face(
@@ -734,7 +893,7 @@ if show_details:
 st.divider()
 
 st.caption(
-    "EmotionAI v0.2.0 | "
+    "EmotionAI v0.3.0 | "
     "Курсова робота | "
     "Система класифікації мімічних виразів"
 )
